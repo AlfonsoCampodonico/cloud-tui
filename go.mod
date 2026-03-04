@@ -1,6 +1,6 @@
 module github.com/alfonsocampodonico/cloud-tui
 
-go 1.25.6
+go 1.25
 
 require (
 	github.com/atotto/clipboard v0.1.4 // indirect

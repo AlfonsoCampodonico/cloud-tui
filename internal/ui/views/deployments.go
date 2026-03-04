@@ -3,17 +3,17 @@ package views
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/spinner"
-	"github.com/charmbracelet/bubbles/table"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/alfonsocampodonico/cloud-tui/internal/api"
 	"github.com/alfonsocampodonico/cloud-tui/internal/model"
-	"github.com/alfonsocampodonico/cloud-tui/internal/ui/shared"
 	"github.com/alfonsocampodonico/cloud-tui/internal/ui/components"
+	"github.com/alfonsocampodonico/cloud-tui/internal/ui/shared"
 )
 
 type deploymentsLoadedMsg struct {
@@ -34,7 +34,7 @@ type deploymentCreatedMsg struct {
 type DeploymentsView struct {
 	client  *api.Client
 	env     model.Environment
-	table   table.Model
+	table   *components.StyledTable
 	spinner spinner.Model
 	loading bool
 	deploys []model.Deployment
@@ -143,9 +143,8 @@ func (v *DeploymentsView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return v, v.fetchLogs(d)
 			}
 		}
-		var cmd tea.Cmd
-		v.table, cmd = v.table.Update(msg)
-		return v, cmd
+		v.table, _ = v.table.Update(msg)
+		return v, nil
 
 	case tea.WindowSizeMsg:
 		v.width = msg.Width
@@ -160,9 +159,7 @@ func (v *DeploymentsView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return v, cmd
 	}
 
-	var cmd tea.Cmd
-	v.table, cmd = v.table.Update(msg)
-	return v, cmd
+	return v, nil
 }
 
 func (v *DeploymentsView) View() string {
@@ -223,25 +220,24 @@ func (v *DeploymentsView) fetchLogs(d model.Deployment) tea.Cmd {
 }
 
 func (v *DeploymentsView) rebuildTable() {
-	columns := []table.Column{
-		{Title: "Status", Width: 12},
-		{Title: "Branch", Width: 18},
-		{Title: "Commit", Width: 9},
-		{Title: "Author", Width: 16},
-		{Title: "Message", Width: 30},
-		{Title: "Started", Width: 14},
+	headers := []string{"Status", "Branch", "Commit", "Author", "Message", "Started"}
+	widths := []int{14, 18, 9, 16, 30, 14}
+
+	if v.table == nil {
+		v.table = components.NewStyledTable(headers, widths)
+		v.table.CellStyleFunc = deploymentCellStyle
 	}
 
-	rows := make([]table.Row, len(v.deploys))
+	rows := make([][]string, len(v.deploys))
 	for i, d := range v.deploys {
 		status := string(d.Status)
 		if status == "" {
 			status = "-"
 		} else {
-			status = plainStatusDot(status) + " " + status
+			status = "* " + status
 		}
-		rows[i] = table.Row{
-			truncate(status, 12),
+		rows[i] = []string{
+			truncate(status, 14),
 			truncate(dash(d.BranchName), 18),
 			truncate(dash(shortHash(d.CommitHash)), 9),
 			truncate(dash(d.CommitAuthor), 16),
@@ -250,27 +246,8 @@ func (v *DeploymentsView) rebuildTable() {
 		}
 	}
 
-	t := table.New(
-		table.WithColumns(columns),
-		table.WithRows(rows),
-		table.WithFocused(true),
-		table.WithHeight(v.tableHeight()),
-	)
-
-	s := table.DefaultStyles()
-	s.Header = s.Header.
-		BorderStyle(lipgloss.NormalBorder()).
-		BorderForeground(lipgloss.Color("#27272a")).
-		BorderBottom(true).
-		Bold(true).
-		Foreground(lipgloss.Color("#a1a1aa"))
-	s.Selected = s.Selected.
-		Foreground(lipgloss.Color("#f5f5f6")).
-		Background(lipgloss.Color("#27272a")).
-		Bold(true)
-	t.SetStyles(s)
-
-	v.table = t
+	v.table.SetRows(rows)
+	v.table.SetSize(v.width, v.tableHeight())
 }
 
 func (v *DeploymentsView) tableHeight() int {
@@ -279,4 +256,37 @@ func (v *DeploymentsView) tableHeight() int {
 		h = 5
 	}
 	return h
+}
+
+// deploymentCellStyle returns colored styles for the status column.
+func deploymentCellStyle(row, col int, value string) lipgloss.Style {
+	base := lipgloss.NewStyle().Padding(0, 1)
+
+	// Only color the Status column (col 0)
+	if col != 0 {
+		return base
+	}
+
+	// Extract the status text after "* "
+	status := strings.TrimPrefix(value, "* ")
+
+	var color lipgloss.Color
+	switch status {
+	case "succeeded":
+		color = lipgloss.Color("#22c55e")
+	case "deploying":
+		color = lipgloss.Color("#38bdf8")
+	case "building":
+		color = lipgloss.Color("#a78bfa")
+	case "pending":
+		color = lipgloss.Color("#eab308")
+	case "failed":
+		color = lipgloss.Color("#ef4444")
+	case "cancelled":
+		color = lipgloss.Color("#f97316")
+	default:
+		return base
+	}
+
+	return base.Foreground(color)
 }
